@@ -1,0 +1,79 @@
+.ss-root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 30%, #fff6e0 0%, #ffe3b8 70%, #ffd59a 100%);
+}
+.ss-prompt {
+  position: absolute;
+  top: 112px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 54px;
+  font-weight: 900;
+  color: #6b4f2c;
+  animation: ss-in 0.35s ease-out both;
+}
+.ss-holes {
+  position: absolute;
+  top: 210px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+}
+.ss-hole {
+  width: 170px;
+  height: 170px;
+  border-radius: 32px;
+  background: #f1e4cc;
+  box-shadow: inset 0 10px 18px rgba(120, 90, 40, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ss-filled { animation: ss-snap 0.4s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+
+.ss-tray {
+  position: absolute;
+  left: 50%;
+  bottom: 60px;
+  width: 300px;
+  height: 230px;
+  transform: translateX(-50%);
+  border-radius: 40px;
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 10px 0 rgba(150, 110, 50, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ss-piece {
+  width: 180px;
+  height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: grab;
+  filter: drop-shadow(0 8px 6px rgba(0, 0, 0, 0.18));
+  z-index: 10;
+  position: relative;
+  animation: ss-in 0.35s ease-out both;
+}
+.ss-piece.dragging {
+  cursor: grabbing;
+  filter: drop-shadow(0 22px 14px rgba(0, 0, 0, 0.28));
+}
+
+@keyframes ss-in {
+  from { opacity: 0; scale: 0.7; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes ss-snap {
+  0% { transform: scale(1.4); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
