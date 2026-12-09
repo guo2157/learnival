@@ -73,17 +73,11 @@
 /* ---------- 丧尸选项 ---------- */
 .zm-field {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 250px;
-  bottom: 168px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 56px;
+  inset: 0;
+  pointer-events: none;
 }
 .zm-zombie {
-  position: relative;
+  position: absolute;
   width: 200px;
   height: 320px;
   padding: 0;
@@ -96,8 +90,10 @@
   gap: 18px;
   cursor: pointer;
   touch-action: none;
+  pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
-  animation: zm-rise 0.4s ease-out both;
+  /* 位置由 JS 逐帧写入，这里只给透明度入场，避免 transform 打架 */
+  animation: zm-fade 0.4s ease-out both;
 }
 .zm-zombie:active .zm-body {
   transform: translateY(6px) scale(0.96);
@@ -152,6 +148,36 @@
   animation-delay: 0.35s;
 }
 
+/* ---------- 开火弹道：每次答对闪一下 ---------- */
+.zm-tracer {
+  position: absolute;
+  left: 50%;
+  bottom: 128px;
+  width: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(255, 224, 130, 0.1), #ffe082, #fff8e6);
+  box-shadow: 0 0 18px rgba(255, 224, 130, 0.9);
+  pointer-events: none;
+  opacity: 0;
+  animation: zm-fire 0.36s ease-out;
+}
+@keyframes zm-fire {
+  0% {
+    opacity: 0;
+    width: 0;
+    transform: translateY(0);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    width: 260px;
+    transform: translateY(-190px) translateX(-130px);
+  }
+}
+
 /* ---------- 动画 ---------- */
 @keyframes zm-drop {
   from {
@@ -163,14 +189,12 @@
     transform: translateY(0);
   }
 }
-@keyframes zm-rise {
+@keyframes zm-fade {
   from {
     opacity: 0;
-    transform: translateY(46px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 @keyframes zm-down {
@@ -197,7 +221,8 @@
   .zm-prompt,
   .zm-zombie,
   .zm-soldier,
-  .zm-down {
+  .zm-down,
+  .zm-tracer {
     animation: none;
   }
 }
