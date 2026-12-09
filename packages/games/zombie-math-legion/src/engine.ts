@@ -1,239 +1,280 @@
 /**
- * 丧尸数学军团的战斗内核：只做纯计算，不碰 DOM、不碰计时器。
- * 所有函数接收当前状态返回新状态，方便单测与回放。
+ * 丧尸数学军团的战斗内核：纯计算，不碰 DOM、不碰计时器、不碰随机。
+ * 世界坐标固定 1024×768，与门户舞台一致；所有函数接收状态返回新状态，便于单测。
  */
 
-/** 舞台逻辑尺寸，与门户 stage 一致 */
 export const STAGE_W = 1024;
 export const STAGE_H = 768;
+/** 横屏分区：左半是战场（路 + 门 + 小队），右半是答题纸 */
+export const BATTLE_W = 560;
+/** 战场离屏幕边缘的安全留白 */
+export const BATTLE_PAD = 64;
 
-/** 防线：丧尸脚底推进到这里就停下徘徊，不造成任何惩罚 */
-export const LINE_Y = 596;
-/** 小队站位（脚底） */
-export const SQUAD_Y = 700;
+/** 防线：丧尸走到这里就和一名士兵同归于尽 */
+export const LINE_Y = 470;
+/** 小队最前排的脚底位置 */
+export const SQUAD_TOP_Y = 528;
+/** 门停下弹题的位置 */
+export const GATE_STOP_Y = 236;
+/** 门与题目共用的横向中心：战场正中 */
+export const GATE_X = BATTLE_W / 2;
+/** 门生成的起点（屏幕上方之外） */
+export const GATE_SPAWN_Y = -140;
 
-/** 丧尸基础推进速度，像素/秒。刻意很慢，答完一题前不会挤到线 */
-export const SHAMBLE = 26;
-/** 答错后提速倍率：压迫感增强，但不阻断游戏 */
-export const HURRY = 1.9;
+/** 起始人数 */
+export const START_ARMY = 10;
+/** 小丧尸推进速度，像素/秒 */
+export const ZOMBIE_SPEED = 34;
+/** 大块头更慢但更耐打 */
+export const BRUTE_SPEED = 22;
+/** 丧尸生成间隔，秒 */
+export const SPAWN_INTERVAL = 3.4;
 
-/** 答案卡片尺寸与车道间距 */
-export const CARD_W = 168;
-export const CARD_H = 92;
-export const LANE_GAP = 44;
-/** 丧尸身体总高（腿 + 躯干 + 头），用于算卡片位置和点击区域 */
-export const ZOMBIE_H = 132;
-/** 卡片与头顶的间隙 */
-export const CARD_GAP = 8;
+/** 楔形阵：最多 6 行、最多画 84 人 */
+export const SLOT_DX = 34;
+export const SLOT_DY = 26;
+export const MAX_ROWS = 6;
+export const MAX_DRAWN = 84;
 
-/** 僵尸脚底到卡片顶部的总高度 */
-export const STACK_H = ZOMBIE_H + CARD_GAP + CARD_H;
-
-export interface ChoiceLike {
-  id: string;
-  label: string;
+/** 子弹 */
+export const BULLET_SPEED = 620;
+export const BULLET_DAMAGE = 1;
+/** 齐射间隔：人越多越密，但有下限 */
+export function volleyInterval(army: number): number {
+  return Math.max(0.24, Math.min(0.92, 0.92 - army * 0.011));
 }
 
-export interface Walker {
-  /** 等于 Question.choices[i].id */
-  id: string;
-  label: string;
-  /** 丧尸脚底的横坐标 */
+export interface Slot {
   x: number;
-  /** 丧尸脚底的纵坐标 */
   y: number;
-  /** 已抵达防线，停在线上徘徊 */
-  halted: boolean;
-  /** 被击中的倒地进度 0 → 1 */
-  dying: number;
-  /** 答错抖动剩余秒数 */
-  jolt: number;
-  /** 中弹闪白剩余秒数 */
-  flash: number;
+}
+
+export type ZombieKind = 'walker' | 'brute';
+
+export interface Zombie {
+  id: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  kind: ZombieKind;
+  /** 受击闪白剩余秒数 */
+  hurt: number;
 }
 
 export interface Bullet {
+  id: number;
   x: number;
   y: number;
-  vx: number;
   vy: number;
-  targetId: string;
-  /** 剩余寿命秒，超时丢弃避免泄漏 */
+  /** 剩余寿命秒，飞出场外后回收 */
   life: number;
 }
 
-export interface Spark {
-  x: number;
+export interface Gate {
+  op: '+' | '-';
+  value: number;
+  /** 门牌当前的纵坐标 */
   y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  color: string;
-  size: number;
 }
 
-/** 车道横向布局：给定数量，整体居中均分，返回该车道的中心 x */
-export function laneX(index: number, count: number): number {
-  const total = count * CARD_W + (count - 1) * LANE_GAP;
-  const start = (STAGE_W - total) / 2;
-  return start + index * (CARD_W + LANE_GAP) + CARD_W / 2;
+/** 血量钳制在 0–999，减法不会变负 */
+export function applyOp(op: '+' | '-', value: number, army: number): number {
+  const next = op === '+' ? army + value : army - value;
+  return Math.max(0, Math.min(999, next));
 }
 
-/** 一道题生成一波丧尸，相邻车道纵向错开一点，看起来像不整齐的尸群 */
-export function makeWave(choices: readonly ChoiceLike[]): Walker[] {
-  const count = choices.length;
-  return choices.map((c, i) => ({
-    id: c.id,
-    label: c.label,
-    x: laneX(i, count),
-    y: 430 + i * 18,
-    halted: false,
-    dying: 0,
-    jolt: 0,
-    flash: 0,
+/** 从题目 prompt（形如 `12 - 5 = ?`）里抽出门的符号与数值；格式不匹配返回 null */
+export function parseGate(prompt: string): { op: '+' | '-'; value: number } | null {
+  const m = /^(\d+)\s*([+\-\u2212])\s*(\d+)\s*=\s*\?$/.exec(prompt.trim());
+  if (!m) return null;
+  return { op: m[2] === '+' ? '+' : '-', value: Number(m[3]) };
+}
+
+/**
+ * 每行人数：按 1,2,3… 的宽度权重分配。
+ * 20 人 → [1,3,4,5,7]；84 人 6 行 → [4,8,12,16,20,24]，与原项目数值一致。
+ */
+export function rowCounts(count: number, rows: number): number[] {
+  if (rows <= 0 || count <= 0) return [];
+  const T = (rows * (rows + 1)) / 2;
+  const exact = Array.from({ length: rows }, (_, r) => (count * (r + 1)) / T);
+  const out = exact.map((v) => Math.max(1, Math.floor(v)));
+  let sum = out.reduce((a, b) => a + b, 0);
+  const order = exact
+    .map((v, i) => ({ i, frac: v - Math.floor(v) }))
+    .sort((a, b) => b.frac - a.frac);
+  let k = 0;
+  while (sum < count) {
+    out[order[k % order.length].i] += 1;
+    sum += 1;
+    k += 1;
+  }
+  while (sum > count) {
+    let maxI = 0;
+    for (let i = 1; i < rows; i++) if (out[i] > out[maxI]) maxI = i;
+    if (out[maxI] <= 1) break;
+    out[maxI] -= 1;
+    sum -= 1;
+  }
+  return out;
+}
+
+/** 阵型在战场内可用的最大横向跨度 */
+export const SQUAD_MAX_SPREAD = BATTLE_W - 2 * BATTLE_PAD;
+
+/**
+ * 楔形阵型：返回每名士兵相对枪口中线的偏移（y 向下为正）。
+ * 人数多到最宽一行放不下时，按比例压缩横向间距——宁可挤一点，也不让队伍越出战场。
+ */
+export function squadSlots(army: number): Slot[] {
+  const count = Math.min(Math.max(0, Math.floor(army)), MAX_DRAWN);
+  if (count === 0) return [];
+  const rows = Math.min(MAX_ROWS, Math.max(1, Math.ceil(Math.sqrt(count))));
+  const counts = rowCounts(count, rows);
+  const widest = Math.max(...counts);
+  // 理想间距是 SLOT_DX，放不下就等比压缩（只有 1 人时无需压缩）
+  const dx = widest > 1 ? Math.min(SLOT_DX, SQUAD_MAX_SPREAD / (widest - 1)) : SLOT_DX;
+  const slots: Slot[] = [];
+  counts.forEach((n, r) => {
+    for (let i = 0; i < n; i++) {
+      slots.push({ x: (i - (n - 1) / 2) * dx, y: r * SLOT_DY });
+    }
+  });
+  return slots;
+}
+
+/** 把相对偏移落到世界坐标；靠边时整队内移，保证不出屏 */
+export function soldierPositions(army: number, baseX = GATE_X, baseY = SQUAD_TOP_Y): Slot[] {
+  const slots = squadSlots(army);
+  if (slots.length === 0) return [];
+  const minX = Math.min(...slots.map((s) => s.x));
+  const maxX = Math.max(...slots.map((s) => s.x));
+  let cx = baseX;
+  // 靠边时整队内移：只在战场范围内留白，不越到答题纸那一侧
+  if (cx + minX < BATTLE_PAD) cx = BATTLE_PAD - minX;
+  if (cx + maxX > BATTLE_W - BATTLE_PAD) cx = BATTLE_W - BATTLE_PAD - maxX;
+  return slots.map((s) => ({ x: cx + s.x, y: baseY + s.y }));
+}
+
+/** 生成一只丧尸；小丧尸 1 血，大块头 3 血 */
+export function makeZombie(id: number, x: number, kind: ZombieKind = 'walker', y = -60): Zombie {
+  const hp = kind === 'brute' ? 3 : 1;
+  return { id, x, y, hp, maxHp: hp, kind, hurt: 0 };
+}
+
+export interface ZombieStep {
+  zombies: Zombie[];
+  /** 本帧撞到防线的数量，每个都要和一名士兵换命 */
+  breaches: number;
+}
+
+/** 逐帧推进：走到防线即消失并计一次换命 */
+export function stepZombies(zombies: readonly Zombie[], dtSec: number): ZombieStep {
+  let breaches = 0;
+  const out: Zombie[] = [];
+  for (const z of zombies) {
+    if (z.hp <= 0) continue;
+    const speed = z.kind === 'brute' ? BRUTE_SPEED : ZOMBIE_SPEED;
+    const y = z.y + speed * dtSec;
+    if (y >= LINE_Y) {
+      breaches += 1;
+      continue;
+    }
+    out.push({ ...z, y, hurt: Math.max(0, z.hurt - dtSec) });
+  }
+  return { zombies: out, breaches };
+}
+
+/**
+ * 齐射：每名士兵各打一发，弹道纯垂直（vx = 0），不追踪、不拐弯。
+ * 打不到任何丧尸的子弹也会射出，飞出屏幕后由寿命回收。
+ */
+export function volley(shooters: readonly Slot[], startId: number, speed = BULLET_SPEED): Bullet[] {
+  return shooters.map((s, i) => ({
+    id: startId + i,
+    x: s.x,
+    y: s.y - 14,
+    vy: -speed,
+    life: 2.2,
   }));
 }
 
-/** 逐帧推进：到线的停住，被打中的进入倒地动画，其余按速度前进 */
-export function stepWalkers(walkers: readonly Walker[], dtSec: number, hurry: boolean): Walker[] {
-  const speed = SHAMBLE * (hurry ? HURRY : 1);
-  return walkers.map((w) => {
-    const jolt = Math.max(0, w.jolt - dtSec);
-    const flash = Math.max(0, w.flash - dtSec);
-    if (w.dying > 0) {
-      return {
-        ...w,
-        jolt,
-        flash,
-        dying: Math.min(1, w.dying + dtSec * 3),
-        y: Math.min(LINE_Y + 46, w.y + dtSec * 34),
-      };
-    }
-    if (w.halted) return { ...w, jolt, flash };
-    const y = w.y + speed * dtSec;
-    return y >= LINE_Y ? { ...w, y: LINE_Y, halted: true, jolt, flash } : { ...w, y, jolt, flash };
-  });
+export interface BulletHit {
+  id: number;
+  hp: number;
 }
-
-/** 从枪口射向目标胸口的一发子弹 */
-export function fireBullet(fromX: number, fromY: number, target: Walker, speed = 1400): Bullet {
-  const tx = target.x;
-  const ty = target.y - ZOMBIE_H * 0.6;
-  const dx = tx - fromX;
-  const dy = ty - fromY;
-  const dist = Math.hypot(dx, dy) || 1;
-  return {
-    x: fromX,
-    y: fromY,
-    vx: (dx / dist) * speed,
-    vy: (dy / dist) * speed,
-    targetId: target.id,
-    life: 1.5,
-  };
-}
-
-/** 点到线段的最短距离：子弹每帧位移可能远大于目标半径，必须按线段判定而不是按端点 */
-export function distToSegment(
-  px: number,
-  py: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
-  // 投影参数钳制到 [0,1]，落在延长线上时退化为端点距离
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
-
-/** 命中判定半径：略大于僵尸躯干，容错但不至于误伤别的车道 */
-export const HIT_RADIUS = 46;
 
 export interface BulletStep {
-  /** 仍在飞行的子弹 */
   bullets: Bullet[];
-  /** 本帧命中的丧尸 id（可能重复） */
-  hits: string[];
+  hits: BulletHit[];
 }
 
-/** 子弹飞行一步，返回存活子弹与命中列表 */
+/** 子弹飞行一步；命中判定按本帧位移线段扫过丧尸躯干，避免低帧率穿模 */
 export function stepBullets(
   bullets: readonly Bullet[],
-  walkers: readonly Walker[],
+  zombies: readonly Zombie[],
   dtSec: number,
 ): BulletStep {
-  const hits: string[] = [];
+  const hits: BulletHit[] = [];
+  const hpMap = new Map<number, number>();
+  for (const z of zombies) if (z.hp > 0) hpMap.set(z.id, z.hp);
   const remain: Bullet[] = [];
+
   for (const b of bullets) {
     const life = b.life - dtSec;
     if (life <= 0) continue;
-    const nx = b.x + b.vx * dtSec;
     const ny = b.y + b.vy * dtSec;
-    const target = walkers.find((w) => w.id === b.targetId && w.dying === 0);
-    if (target) {
-      const ty = target.y - ZOMBIE_H * 0.6;
-      // 用本帧的位移线段做判定，避免 1400px/s 在低帧率下直接穿过目标
-      if (distToSegment(target.x, ty, b.x, b.y, nx, ny) < HIT_RADIUS) {
-        hits.push(target.id);
-        continue;
-      }
+    const lo = Math.min(b.y, ny);
+    const hi = Math.max(b.y, ny);
+
+    let hitId: number | null = null;
+    for (const z of zombies) {
+      if ((hpMap.get(z.id) ?? 0) <= 0) continue;
+      // 横向：只打正上方，半个身位内
+      if (Math.abs(z.x - b.x) > 30) continue;
+      // 纵向：丧尸躯干占 y-70 到 y
+      if (hi < z.y - 70 || lo > z.y) continue;
+      hitId = z.id;
+      break;
     }
-    remain.push({ ...b, x: nx, y: ny, life });
+
+    if (hitId !== null) {
+      const hp = (hpMap.get(hitId) ?? 0) - BULLET_DAMAGE;
+      hpMap.set(hitId, hp);
+      hits.push({ id: hitId, hp });
+      continue;
+    }
+    remain.push({ ...b, y: ny, life });
   }
   return { bullets: remain, hits };
 }
 
-/** 命中时炸开的碎片 */
-export function burst(x: number, y: number, color: string, count = 16): Spark[] {
-  const out: Spark[] = [];
-  for (let i = 0; i < count; i++) {
-    const angle = (Math.PI * 2 * i) / count + Math.random() * 0.6;
-    const speed = 90 + Math.random() * 220;
-    const life = 0.35 + Math.random() * 0.4;
-    out.push({
-      x,
-      y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 70,
-      life,
-      maxLife: life,
-      color,
-      size: 3 + Math.random() * 4,
-    });
+/** 把命中结果写回丧尸列表，返回存活列表与被击杀的 id */
+export function applyHits(
+  zombies: readonly Zombie[],
+  hits: readonly BulletHit[],
+): { zombies: Zombie[]; killed: number[] } {
+  if (hits.length === 0) return { zombies: [...zombies], killed: [] };
+  // 同一只可能被多颗子弹命中，取最小剩余血量
+  const hpMap = new Map<number, number>();
+  for (const h of hits) {
+    const prev = hpMap.get(h.id);
+    hpMap.set(h.id, prev === undefined ? h.hp : Math.min(prev, h.hp));
   }
-  return out;
-}
-
-/** 碎片受重力下落并逐渐消亡 */
-export function stepSparks(sparks: readonly Spark[], dtSec: number): Spark[] {
-  const out: Spark[] = [];
-  for (const s of sparks) {
-    const life = s.life - dtSec;
-    if (life <= 0) continue;
-    out.push({
-      ...s,
-      x: s.x + s.vx * dtSec,
-      y: s.y + s.vy * dtSec,
-      vy: s.vy + 620 * dtSec,
-      life,
-    });
+  const killed: number[] = [];
+  const out: Zombie[] = [];
+  for (const z of zombies) {
+    const hp = hpMap.get(z.id);
+    if (hp === undefined) {
+      out.push(z);
+      continue;
+    }
+    if (hp <= 0) {
+      killed.push(z.id);
+      continue;
+    }
+    out.push({ ...z, hp, hurt: 0.18 });
   }
-  return out;
-}
-
-/** 点击命中测试：整个「卡片 + 丧尸」的包围盒都算可点，远超 64px 红线 */
-export function hitTest(walkers: readonly Walker[], x: number, y: number): Walker | null {
-  for (let i = walkers.length - 1; i >= 0; i--) {
-    const w = walkers[i];
-    if (w.dying > 0) continue;
-    const left = w.x - CARD_W / 2;
-    const top = w.y - STACK_H;
-    if (x >= left && x <= left + CARD_W && y >= top && y <= w.y + 8) return w;
-  }
-  return null;
+  return { zombies: out, killed };
 }

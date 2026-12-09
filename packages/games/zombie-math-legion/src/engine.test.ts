@@ -1,261 +1,339 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CARD_H,
-  CARD_W,
-  HURRY,
-  LANE_GAP,
+  BATTLE_PAD,
+  BATTLE_W,
+  BRUTE_SPEED,
+  GATE_X,
   LINE_Y,
-  SHAMBLE,
-  STACK_H,
-  STAGE_W,
-  HIT_RADIUS,
-  ZOMBIE_H,
-  burst,
-  distToSegment,
-  fireBullet,
-  hitTest,
-  laneX,
-  makeWave,
+  MAX_DRAWN,
+  SLOT_DX,
+  START_ARMY,
+  ZOMBIE_SPEED,
+  applyHits,
+  applyOp,
+  makeZombie,
+  parseGate,
+  rowCounts,
+  soldierPositions,
+  squadSlots,
   stepBullets,
-  stepSparks,
-  stepWalkers,
+  stepZombies,
+  volley,
+  volleyInterval,
   type Bullet,
-  type Walker,
+  type Zombie,
 } from './engine';
 
-function walker(patch: Partial<Walker> = {}): Walker {
-  return {
-    id: 'a',
-    label: '7',
-    x: 512,
-    y: 430,
-    halted: false,
-    dying: 0,
-    jolt: 0,
-    flash: 0,
-    ...patch,
-  };
+function zombie(patch: Partial<Zombie> = {}): Zombie {
+  return { id: 1, x: GATE_X, y: 200, hp: 1, maxHp: 1, kind: 'walker', hurt: 0, ...patch };
 }
 
-describe('laneX', () => {
-  it('三个选项整体居中，间距等于卡片宽加间距', () => {
-    const xs = [0, 1, 2].map((i) => laneX(i, 3));
-    const total = 3 * CARD_W + 2 * LANE_GAP;
-    expect(xs[0]).toBeCloseTo((STAGE_W - total) / 2 + CARD_W / 2, 5);
-    expect(xs[1] - xs[0]).toBe(CARD_W + LANE_GAP);
-    expect(xs[2] - xs[1]).toBe(CARD_W + LANE_GAP);
+describe('applyOp', () => {
+  it('加法累加、减法递减', () => {
+    expect(applyOp('+', 5, 10)).toBe(15);
+    expect(applyOp('-', 4, 10)).toBe(6);
   });
 
-  it('只有一个选项时正好居中', () => {
-    expect(laneX(0, 1)).toBeCloseTo(STAGE_W / 2, 5);
+  it('人数不会减到负数', () => {
+    expect(applyOp('-', 9, 4)).toBe(0);
+    expect(applyOp('-', 999, 0)).toBe(0);
   });
 
-  it('所有车道都落在舞台内', () => {
-    for (let i = 0; i < 4; i++) {
-      const x = laneX(i, 4);
-      expect(x - CARD_W / 2).toBeGreaterThanOrEqual(0);
-      expect(x + CARD_W / 2).toBeLessThanOrEqual(STAGE_W);
+  it('人数上限 999', () => {
+    expect(applyOp('+', 9, 999)).toBe(999);
+    expect(applyOp('+', 100, 950)).toBe(999);
+  });
+});
+
+describe('parseGate', () => {
+  it('解析加法门', () => {
+    expect(parseGate('12 + 5 = ?')).toEqual({ op: '+', value: 5 });
+  });
+
+  it('解析减法门（半角与全角减号都要认）', () => {
+    expect(parseGate('12 - 5 = ?')).toEqual({ op: '-', value: 5 });
+    expect(parseGate('12 − 5 = ?')).toEqual({ op: '-', value: 5 });
+  });
+
+  it('容忍多余空格', () => {
+    expect(parseGate('  8  +  3 = ?  ')).toEqual({ op: '+', value: 3 });
+  });
+
+  it('格式不匹配时返回 null，不会乱解析', () => {
+    expect(parseGate('形状配对')).toBeNull();
+    expect(parseGate('12 + 5')).toBeNull();
+    expect(parseGate('')).toBeNull();
+  });
+});
+
+describe('rowCounts', () => {
+  it('20 人 5 行按 1:3:4:5:7 分配，总和等于人数', () => {
+    const rows = rowCounts(20, 5);
+    expect(rows).toEqual([1, 3, 4, 5, 7]);
+    expect(rows.reduce((a, b) => a + b, 0)).toBe(20);
+  });
+
+  it('84 人 6 行按 4:8:12:16:20:24 分配', () => {
+    const rows = rowCounts(84, 6);
+    expect(rows).toEqual([4, 8, 12, 16, 20, 24]);
+    expect(rows.reduce((a, b) => a + b, 0)).toBe(84);
+  });
+
+  it('任意人数都能精确分配，不丢也不多', () => {
+    for (let n = 1; n <= 84; n++) {
+      const rows = Math.max(1, Math.ceil(Math.sqrt(n)));
+      const counts = rowCounts(n, Math.min(6, rows));
+      expect(counts.reduce((a, b) => a + b, 0)).toBe(n);
+      expect(counts.every((v) => v >= 1)).toBe(true);
     }
   });
+
+  it('非法输入返回空数组', () => {
+    expect(rowCounts(0, 3)).toEqual([]);
+    expect(rowCounts(5, 0)).toEqual([]);
+  });
 });
 
-describe('makeWave', () => {
-  it('每道选项生成一只丧尸，携带 id 与标签', () => {
-    const wave = makeWave([
-      { id: '7', label: '7' },
-      { id: '8', label: '8' },
-    ]);
-    expect(wave).toHaveLength(2);
-    expect(wave.map((w) => w.id)).toEqual(['7', '8']);
-    expect(wave.map((w) => w.label)).toEqual(['7', '8']);
+describe('squadSlots', () => {
+  it('1 人时只有一排一个位置，且横向居中', () => {
+    const slots = squadSlots(1);
+    expect(slots).toHaveLength(1);
+    expect(slots[0].x).toBe(0);
+    expect(slots[0].y).toBe(0);
   });
 
-  it('相邻车道纵向错开，且初始状态都是活的', () => {
-    const wave = makeWave([
-      { id: '1', label: '1' },
-      { id: '2', label: '2' },
-      { id: '3', label: '3' },
-    ]);
-    expect(wave[1].y).toBeGreaterThan(wave[0].y);
-    expect(wave[2].y).toBeGreaterThan(wave[1].y);
-    for (const w of wave) {
-      expect(w.halted).toBe(false);
-      expect(w.dying).toBe(0);
+  it('6 人排成 3 行，形成朝上的楔形（越往后越宽）', () => {
+    const slots = squadSlots(6);
+    expect(slots).toHaveLength(6);
+    const rows = new Map<number, number>();
+    for (const s of slots) rows.set(s.y, (rows.get(s.y) ?? 0) + 1);
+    const widths = [...rows.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+    expect(widths).toEqual([1, 2, 3]);
+  });
+
+  it('同一行内相邻两人横向间距等于 SLOT_DX', () => {
+    const slots = squadSlots(3);
+    const lastRow = slots.filter((s) => s.y === Math.max(...slots.map((v) => v.y)));
+    if (lastRow.length >= 2) {
+      expect(lastRow[1].x - lastRow[0].x).toBeCloseTo(SLOT_DX, 5);
     }
   });
-});
 
-describe('stepWalkers', () => {
-  it('正常推进时按速度下移', () => {
-    const [w] = stepWalkers([walker({ y: 430 })], 1, false);
-    expect(w.y).toBeCloseTo(430 + SHAMBLE, 5);
-    expect(w.halted).toBe(false);
+  it('人数超过绘制上限时只画 84 个，不会无限增长', () => {
+    expect(squadSlots(500)).toHaveLength(MAX_DRAWN);
   });
 
-  it('提速状态下移动更快', () => {
-    const normal = stepWalkers([walker()], 1, false)[0];
-    const hurry = stepWalkers([walker()], 1, true)[0];
-    expect(hurry.y - 430).toBeCloseTo(SHAMBLE * HURRY, 5);
-    expect(hurry.y).toBeGreaterThan(normal.y);
-  });
-
-  it('抵达防线后停在线上，不会越界', () => {
-    const [w] = stepWalkers([walker({ y: LINE_Y - 2 })], 1, false);
-    expect(w.y).toBe(LINE_Y);
-    expect(w.halted).toBe(true);
-  });
-
-  it('已停住的丧尸不会再移动', () => {
-    const [w] = stepWalkers([walker({ y: LINE_Y, halted: true })], 1, true);
-    expect(w.y).toBe(LINE_Y);
-  });
-
-  it('被打中的丧尸倒地并逐渐下沉，进度封顶为 1', () => {
-    const once = stepWalkers([walker({ dying: 0.001 })], 1, false)[0];
-    expect(once.dying).toBeGreaterThan(0);
-    expect(once.y).toBeGreaterThan(430);
-    const many = stepWalkers([walker({ dying: 0.9 })], 1, false)[0];
-    expect(many.dying).toBe(1);
-  });
-
-  it('抖动与闪白按秒衰减，不会变成负数', () => {
-    const [w] = stepWalkers([walker({ jolt: 0.2, flash: 0.1 })], 0.5, false);
-    expect(w.jolt).toBe(0);
-    expect(w.flash).toBe(0);
+  it('0 人或负数时没有任何位置', () => {
+    expect(squadSlots(0)).toEqual([]);
+    expect(squadSlots(-5)).toEqual([]);
   });
 });
 
-describe('fireBullet', () => {
-  it('朝目标胸口方向飞行，速度归一化到给定值', () => {
-    const target = walker({ x: 700, y: 500 });
-    const b = fireBullet(512, 638, target, 1000);
-    expect(b.targetId).toBe('a');
-    expect(Math.hypot(b.vx, b.vy)).toBeCloseTo(1000, 5);
-    // 目标是右上方：vx > 0 且 vy < 0
-    expect(b.vx).toBeGreaterThan(0);
-    expect(b.vy).toBeLessThan(0);
+describe('soldierPositions', () => {
+  it('全部落在战场范围内，不会越到答题纸那一侧', () => {
+    for (const army of [1, 6, 20, 40, 84, 200]) {
+      for (const s of soldierPositions(army)) {
+        expect(s.x).toBeGreaterThanOrEqual(BATTLE_PAD - 0.001);
+        expect(s.x).toBeLessThanOrEqual(BATTLE_W - BATTLE_PAD + 0.001);
+      }
+    }
   });
 
-  it('目标与枪口重合时仍然产出合法速度（不会除零）', () => {
-    const target = walker({ x: 512, y: 638 + ZOMBIE_H * 0.6 });
-    const b = fireBullet(512, 638, target);
-    expect(Number.isFinite(b.vx)).toBe(true);
-    expect(Number.isFinite(b.vy)).toBe(true);
+  it('人数少时整体居中于枪口中线', () => {
+    const slots = soldierPositions(1);
+    expect(slots[0].x).toBeCloseTo(GATE_X, 5);
+  });
+});
+
+describe('makeZombie', () => {
+  it('小丧尸 1 血，大块头 3 血', () => {
+    expect(makeZombie(1, 100, 'walker').maxHp).toBe(1);
+    expect(makeZombie(2, 100, 'brute').maxHp).toBe(3);
+  });
+
+  it('初始在屏幕上方之外，血量满格', () => {
+    const z = makeZombie(1, 100);
+    expect(z.y).toBe(-60);
+    expect(z.hp).toBe(z.maxHp);
+    expect(z.hurt).toBe(0);
+  });
+});
+
+describe('stepZombies', () => {
+  it('按各自速度向下推进', () => {
+    const [w] = stepZombies([zombie({ y: 100 })], 1).zombies;
+    expect(w.y).toBeCloseTo(100 + ZOMBIE_SPEED, 5);
+    const [b] = stepZombies([zombie({ y: 100, kind: 'brute' })], 1).zombies;
+    expect(b.y).toBeCloseTo(100 + BRUTE_SPEED, 5);
+  });
+
+  it('大块头比小丧尸慢', () => {
+    expect(BRUTE_SPEED).toBeLessThan(ZOMBIE_SPEED);
+  });
+
+  it('抵达防线即记一次换命并从列表移除', () => {
+    const r = stepZombies([zombie({ y: LINE_Y - 1 })], 1);
+    expect(r.breaches).toBe(1);
+    expect(r.zombies).toHaveLength(0);
+  });
+
+  it('多只同时压线时换命数等于只数', () => {
+    const list = [zombie({ id: 1, y: LINE_Y - 1 }), zombie({ id: 2, y: LINE_Y - 1 }), zombie({ id: 3, y: 100 })];
+    const r = stepZombies(list, 1);
+    expect(r.breaches).toBe(2);
+    expect(r.zombies).toHaveLength(1);
+  });
+
+  it('已经死亡的丧尸不再参与推进', () => {
+    const r = stepZombies([zombie({ hp: 0 })], 1);
+    expect(r.zombies).toHaveLength(0);
+    expect(r.breaches).toBe(0);
+  });
+
+  it('受击闪白按秒衰减，不会变成负数', () => {
+    const [z] = stepZombies([zombie({ hurt: 0.1 })], 0.3).zombies;
+    expect(z.hurt).toBe(0);
+  });
+});
+
+describe('volleyInterval', () => {
+  it('人越多齐射越密', () => {
+    expect(volleyInterval(60)).toBeLessThan(volleyInterval(10));
+  });
+
+  it('有下限，不会糊成一道光墙', () => {
+    expect(volleyInterval(1000)).toBe(0.24);
+  });
+
+  it('人少时有上限', () => {
+    expect(volleyInterval(0)).toBe(0.92);
+  });
+});
+
+describe('volley', () => {
+  it('一人一发：6 人就射 6 发，40 人就射 40 发', () => {
+    expect(volley(soldierPositions(6), 1)).toHaveLength(6);
+    expect(volley(soldierPositions(40), 1)).toHaveLength(40);
+  });
+
+  it('弹道纯垂直：vx 恒为 0，vy 向上', () => {
+    for (const b of volley(soldierPositions(10), 1)) {
+      expect(b.vy).toBeLessThan(0);
+      expect('vx' in b).toBe(false);
+    }
+  });
+
+  it('子弹 x 与士兵 x 一致，不追踪、不拐弯', () => {
+    const slots = soldierPositions(8);
+    const bullets = volley(slots, 1);
+    slots.forEach((s, i) => expect(bullets[i].x).toBeCloseTo(s.x, 5));
+  });
+
+  it('id 连续递增，便于区分', () => {
+    const bullets = volley(soldierPositions(4), 100);
+    expect(bullets.map((b) => b.id)).toEqual([100, 101, 102, 103]);
+  });
+
+  it('没有士兵就没有子弹', () => {
+    expect(volley([], 1)).toEqual([]);
   });
 });
 
 describe('stepBullets', () => {
-  it('飞抵目标附近即判定命中并从列表移除', () => {
-    const target = walker({ x: 512, y: 500 });
-    const bullet: Bullet = { x: 512, y: 420, vx: 0, vy: 0, targetId: 'a', life: 1 };
-    const r = stepBullets([bullet], [target], 0.016);
-    expect(r.hits).toEqual(['a']);
+  it('命中正上方的小丧尸，一次即击杀（1 血）', () => {
+    const z = zombie({ x: 300, y: 300, hp: 1 });
+    const b: Bullet = { id: 1, x: 300, y: 420, vy: -620, life: 2 };
+    const r = stepBullets([b], [z], 0.2);
+    expect(r.hits).toHaveLength(1);
+    expect(r.hits[0].hp).toBe(0);
     expect(r.bullets).toHaveLength(0);
   });
 
-  it('距离尚远时子弹继续飞行', () => {
-    const target = walker({ x: 900, y: 500 });
-    const bullet: Bullet = { x: 512, y: 640, vx: 600, vy: -200, targetId: 'a', life: 1 };
-    const r = stepBullets([bullet], [target], 0.016);
-    expect(r.hits).toHaveLength(0);
-    expect(r.bullets).toHaveLength(1);
-    expect(r.bullets[0].x).toBeGreaterThan(512);
+  it('大块头挨一发只掉 1 血，不会一枪死', () => {
+    const z = zombie({ x: 300, y: 300, kind: 'brute', hp: 3, maxHp: 3 });
+    const b: Bullet = { id: 1, x: 300, y: 420, vy: -620, life: 2 };
+    const r = stepBullets([b], [z], 0.2);
+    expect(r.hits[0].hp).toBe(2);
   });
 
-  it('寿命耗尽的子弹被丢弃，避免无限累积', () => {
-    const bullet: Bullet = { x: 0, y: 0, vx: 0, vy: 0, targetId: 'a', life: 0.01 };
-    const r = stepBullets([bullet], [], 0.02);
+  it('横向偏离超过半个身位时打不中', () => {
+    const z = zombie({ x: 300, y: 300 });
+    const b: Bullet = { id: 1, x: 400, y: 420, vy: -620, life: 2 };
+    const r = stepBullets([b], [z], 0.2);
+    expect(r.hits).toHaveLength(0);
+    expect(r.bullets).toHaveLength(1);
+  });
+
+  it('单帧跨过丧尸也能命中（防隧道效应）', () => {
+    // 本帧从 y=800 一路飞到 y=-400，端点都远在丧尸之外
+    const z = zombie({ x: 300, y: 300 });
+    const b: Bullet = { id: 1, x: 300, y: 800, vy: -30000, life: 2 };
+    const r = stepBullets([b], [z], 0.04);
+    expect(r.hits).toHaveLength(1);
+  });
+
+  it('子弹在丧尸下方且尚未接触时不命中', () => {
+    const z = zombie({ x: 300, y: 100 });
+    const b: Bullet = { id: 1, x: 300, y: 400, vy: -620, life: 2 };
+    const r = stepBullets([b], [z], 0.01);
+    expect(r.hits).toHaveLength(0);
+  });
+
+  it('寿命耗尽的子弹被回收，避免无限累积', () => {
+    const b: Bullet = { id: 1, x: 300, y: 700, vy: -620, life: 0.01 };
+    const r = stepBullets([b], [], 0.02);
     expect(r.bullets).toHaveLength(0);
   });
 
-  it('高速子弹单帧跨过目标时仍能命中（防隧道效应）', () => {
-    // 目标胸口 y=420，子弹本帧从 y=800 直接飞到 y=0，端点距离都远大于半径
-    const target = walker({ x: 512, y: 500 });
-    const bullet: Bullet = { x: 512, y: 800, vx: 0, vy: -48000, targetId: 'a', life: 1 };
-    const r = stepBullets([bullet], [target], 0.016);
-    expect(r.hits).toEqual(['a']);
-  });
-
-  it('目标已倒地时不再重复命中', () => {
-    const target = walker({ x: 512, y: 500, dying: 0.4 });
-    const bullet: Bullet = { x: 512, y: 420, vx: 0, vy: 0, targetId: 'a', life: 1 };
-    const r = stepBullets([bullet], [target], 0.016);
+  it('已经 0 血的丧尸不会被重复计入命中', () => {
+    const z = zombie({ x: 300, y: 300, hp: 0 });
+    const b: Bullet = { id: 1, x: 300, y: 340, vy: -620, life: 2 };
+    const r = stepBullets([b], [z], 0.01);
     expect(r.hits).toHaveLength(0);
-    expect(r.bullets).toHaveLength(1);
   });
 });
 
-describe('distToSegment', () => {
-  it('点在线段上时距离为 0', () => {
-    expect(distToSegment(5, 0, 0, 0, 10, 0)).toBeCloseTo(0, 5);
+describe('applyHits', () => {
+  it('把剩余血量写回，并标记受击闪白', () => {
+    const z = zombie({ id: 1, x: 300, y: 300, kind: 'brute', hp: 3, maxHp: 3 });
+    const r = applyHits([z], [{ id: 1, hp: 2 }]);
+    expect(r.killed).toEqual([]);
+    expect(r.zombies[0].hp).toBe(2);
+    expect(r.zombies[0].hurt).toBeGreaterThan(0);
   });
 
-  it('点在投影范围内时取垂足距离', () => {
-    expect(distToSegment(5, 3, 0, 0, 10, 0)).toBeCloseTo(3, 5);
+  it('血量归零的丧尸进入击杀名单并从列表移除', () => {
+    const z = zombie({ id: 7, hp: 1 });
+    const r = applyHits([z], [{ id: 7, hp: 0 }]);
+    expect(r.killed).toEqual([7]);
+    expect(r.zombies).toHaveLength(0);
   });
 
-  it('点在投影范围外时退化为端点距离', () => {
-    expect(distToSegment(-4, 3, 0, 0, 10, 0)).toBeCloseTo(5, 5);
-    expect(distToSegment(14, 3, 0, 0, 10, 0)).toBeCloseTo(5, 5);
+  it('同一只被多发子弹命中时取最小剩余血量', () => {
+    const z = zombie({ id: 1, kind: 'brute', hp: 3, maxHp: 3 });
+    const r = applyHits([z], [
+      { id: 1, hp: 2 },
+      { id: 1, hp: 1 },
+    ]);
+    expect(r.zombies[0].hp).toBe(1);
   });
 
-  it('零长度线段退化为点距，不会除零', () => {
-    const d = distToSegment(3, 4, 0, 0, 0, 0);
-    expect(d).toBeCloseTo(5, 5);
-    expect(Number.isFinite(d)).toBe(true);
-  });
-});
-
-describe('粒子', () => {
-  it('爆开指定数量，参数都在合理范围内', () => {
-    const sparks = burst(400, 300, '#ffd25c', 12);
-    expect(sparks).toHaveLength(12);
-    for (const s of sparks) {
-      expect(s.life).toBeGreaterThan(0);
-      expect(s.life).toBeLessThanOrEqual(s.maxLife);
-      expect(s.size).toBeGreaterThan(0);
-      expect(s.color).toBe('#ffd25c');
-    }
-  });
-
-  it('受重力影响下落，寿命归零后被回收', () => {
-    const [s] = burst(0, 0, '#fff', 1);
-    const after = stepSparks([{ ...s, vx: 0, vy: 0, life: 0.1, maxLife: 0.1 }], 0.05);
-    expect(after).toHaveLength(1);
-    expect(after[0].vy).toBeGreaterThan(0);
-    const gone = stepSparks(after, 0.2);
-    expect(gone).toHaveLength(0);
+  it('没有命中时原样返回新数组，不修改入参', () => {
+    const z = zombie();
+    const list = [z];
+    const r = applyHits(list, []);
+    expect(r.killed).toEqual([]);
+    expect(r.zombies).toHaveLength(1);
+    expect(r.zombies).not.toBe(list);
   });
 });
 
-describe('hitTest', () => {
-  it('点中卡片区域算命中', () => {
-    const w = walker({ x: 512, y: 596 });
-    const top = 596 - STACK_H;
-    expect(hitTest([w], 512, top + CARD_H / 2)).not.toBeNull();
+describe('起始条件', () => {
+  it('起始人数为正，否则开局就没有队伍', () => {
+    expect(START_ARMY).toBeGreaterThan(0);
   });
 
-  it('点中身体区域也算命中，可点击范围远大于 64px', () => {
-    const w = walker({ x: 512, y: 596 });
-    expect(hitTest([w], 512, 596 - 20)).not.toBeNull();
-    const height = STACK_H;
-    expect(height).toBeGreaterThan(64);
-  });
-
-  it('点在卡片外返回 null', () => {
-    const w = walker({ x: 512, y: 596 });
-    expect(hitTest([w], 512 - CARD_W, 596 - CARD_H)).toBeNull();
-    expect(hitTest([w], 512, 596 + 100)).toBeNull();
-  });
-
-  it('已倒地的丧尸不再响应点击', () => {
-    const w = walker({ x: 512, y: 596, dying: 0.3 });
-    expect(hitTest([w], 512, 596 - CARD_H / 2)).toBeNull();
-  });
-
-  it('重叠时优先选中后绘制的（更靠前）那只', () => {
-    const back = walker({ id: 'back', x: 512, y: 596 });
-    const front = walker({ id: 'front', x: 512, y: 600 });
-    expect(hitTest([back, front], 512, 580)?.id).toBe('front');
+  it('防线在战场下方，丧尸有足够的推进距离', () => {
+    expect(LINE_Y).toBeGreaterThan(300);
   });
 });
