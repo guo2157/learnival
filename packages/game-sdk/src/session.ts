@@ -2,6 +2,7 @@ import { getSkill, type Level, type Question } from '@learnival/content';
 import { sfx, speak } from './audio';
 import { db, getMastery, newId, refreshMastery } from './db';
 import { AdaptiveEngine } from './difficulty';
+import { browserFrameHost, createTicker } from './scheduler';
 import type { AnswerResult, Attempt, GameContext, GameManifest, MasteryStatus, RoundSummary } from './types';
 
 export interface SessionOptions {
@@ -27,6 +28,9 @@ export async function createSession(opts: SessionOptions): Promise<GameContext> 
   let firstTryCorrect = 0;
   const pending: Promise<unknown>[] = [];
   let finishing: Promise<void> | null = null;
+  // 实时帧钩子：所有游戏共用一个 rAF，没有订阅者时自动停掉，避免空转
+  const frameHost = browserFrameHost();
+  const ticker = frameHost ? createTicker(frameHost) : null;
 
   const ctx: GameContext = {
     get level() {
@@ -111,6 +115,11 @@ export async function createSession(opts: SessionOptions): Promise<GameContext> 
     speak: (text, lang = 'zh-CN', audio) => speak(text, lang, audio),
     speakQuestion: (q) => speak(q.speech.text, q.speech.lang, q.speech.audio),
     sfx,
+    tick(cb) {
+      // 没有 rAF 的环境（SSR / 单测）退化为空操作，游戏必须容忍拿不到帧
+      if (!ticker) return () => {};
+      return ticker.subscribe(cb);
+    },
   };
   return ctx;
 }

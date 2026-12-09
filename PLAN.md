@@ -189,6 +189,8 @@ export interface GameContext {
   speak(text: string, lang?: Lang, audio?: string): Promise<void>;
   speakQuestion(q: Question): Promise<void>;
   sfx(name: SfxName): void;
+  /** 可选：实时帧钩子。SDK 统一 rAF 驱动，dt 钳制在 1–50ms；返回取消订阅函数 */
+  tick?(cb: (dtMs: number) => void): () => void;
 }
 
 // —— 本地数据 ——
@@ -229,6 +231,13 @@ export function speak(text: string, lang?: Lang, audio?: string): Promise<void>;
 export function stopSpeech(): void;
 export function sfx(name: SfxName): void;
 export function unlockAudio(): void;       // 必须在 click 事件里调用（iOS 要求）
+// —— 帧调度（scheduler.ts，纯逻辑，可注入时钟，便于单测）——
+export const MIN_DT: number;               // 1ms，重复回调的下界
+export const MAX_DT: number;               // 50ms，切后台回来的上界
+export interface FrameHost { request(cb: (now: number) => void): number; cancel(id: number): void; now(): number }
+export interface Ticker { subscribe(cb: (dtMs: number) => void): () => void; readonly size: number; readonly running: boolean }
+export function createTicker(host: FrameHost): Ticker;
+export function browserFrameHost(): FrameHost | null;  // 无 rAF 时返回 null
 
 // —— @learnival/game-sdk/react（子路径导出）——
 export function mountReact(el: HTMLElement, node: ReactNode): () => void;
@@ -591,3 +600,5 @@ export const findGame = (id?: string) => games.find((g) => g.id === id);
 | 2026-12-09 | T3 | `index.html` 已引用 `apple-touch-icon.png`，但 PNG 文件未提供 | 需要由人提供 180×180 PNG（见 README） |
 | 2026-12-09 | T1–T7 | 只做了静态检查（括号配对、JSON、import/export 对应），未运行 tsc、vitest、vite build | 编写环境没有 Node 依赖，待在真实环境执行验收 |
 | 2026-12-09 | T8 | 追加游戏④数数小火车：新增知识点 `math.count20`（targetMs 9000）、`count.ts` 及测试、`packages/games/count-train` | 用户要求再加一个游戏；1 年级入门内容最基础，所以 order 设为 0 |
+| 2026-12-09 | T9 | 新增游戏⑤丧尸数学军团 `packages/games/zombie-math-legion`，知识点复用 `math.addsub20` | 用户要求把已有的 zombie-math-legion 项目整改进本仓库 |
+| 2026-12-09 | T9 | `GameContext` 增加**可选**的 `tick(cb)` 实时帧钩子；新增 `scheduler.ts`（`createTicker`/`browserFrameHost`/`MIN_DT`/`MAX_DT`）及 8 项单测 | 丧尸推进等连续动画需要逐帧时钟；抽成可注入时钟的纯逻辑才能覆盖测试，且不影响已有 4 款游戏（钩子可选） |

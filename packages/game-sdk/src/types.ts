@@ -49,6 +49,13 @@ export interface GameContext {
   speak(text: string, lang?: Lang, audio?: string): Promise<void>;
   speakQuestion(q: Question): Promise<void>;
   sfx(name: SfxName): void;
+  /**
+   * 可选的实时帧钩子：需要连续模拟（移动、弹道、呼吸动画）的游戏在这里注册回调。
+   * SDK 用统一的 requestAnimationFrame 驱动，回调参数是距上一帧的毫秒增量（钳制在 1–50ms，
+   * 避免切到后台再回来时一次跳很远）。返回取消订阅函数，游戏必须在卸载时调用它。
+   * 钩子只提供时钟，不涉及判对错、计时和写库——那些仍然只能走 answer()。
+   */
+  tick?(cb: (dtMs: number) => void): () => void;
 }
 
 // ---------- 本地数据 ----------
