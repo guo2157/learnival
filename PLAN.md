@@ -602,3 +602,5 @@ export const findGame = (id?: string) => games.find((g) => g.id === id);
 | 2026-12-09 | T8 | 追加游戏④数数小火车：新增知识点 `math.count20`（targetMs 9000）、`count.ts` 及测试、`packages/games/count-train` | 用户要求再加一个游戏；1 年级入门内容最基础，所以 order 设为 0 |
 | 2026-12-09 | T9 | 新增游戏⑤丧尸数学军团 `packages/games/zombie-math-legion`，知识点复用 `math.addsub20` | 用户要求把已有的 zombie-math-legion 项目整改进本仓库 |
 | 2026-12-09 | T9 | `GameContext` 增加**可选**的 `tick(cb)` 实时帧钩子；新增 `scheduler.ts`（`createTicker`/`browserFrameHost`/`MIN_DT`/`MAX_DT`）及 8 项单测 | 丧尸推进等连续动画需要逐帧时钟；抽成可注入时钟的纯逻辑才能覆盖测试，且不影响已有 4 款游戏（钩子可选） |
+| 2026-12-10 | T9 | 丧尸数学军团改为「数字键盘填空 + 纸门牌 + 楔形阵型 + 齐射」；`engine.ts` 导出 `SQUAD_MAX_SPREAD`，`squadSlots` 超宽时横向间距等比压缩 | 原拖拽玩法在触屏上不稳定；键盘填空可点击区更大、更适合 6–8 岁；阵型压缩修复丧尸站位越界 |
+| 2026-12-10 | T10 | 移动端适配：`useStageScale` 改用 `visualViewport` 取可视区、以 rAF 合并 resize 事件、缩放下限 0.15；移除 `RotateHint` 强制横屏提示组件；`styles.css` 增加 `100dvh` 动态视口、`env(safe-area-inset-*)` 安全区与 `max-width: 480px` 手机竖屏规则 | 用户要求手机（含竖屏）+ 电脑优先、iPad 非必需，改为「整屏等比缩放舞台、不强制横屏」 |

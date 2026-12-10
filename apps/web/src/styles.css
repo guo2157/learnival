@@ -17,6 +17,15 @@ body,
 #root {
   margin: 0;
   height: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+/* 手机地址栏收起/展开时按动态视口高度布局，避免底部被遮挡 */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
 }
 
 body {
@@ -101,30 +110,15 @@ input {
 }
 .splash-play:active { transform: translateY(8px); box-shadow: 0 4px 0 var(--primary-dark); }
 
-/* ---------------- Rotate hint ---------------- */
-.rotate-hint { display: none; }
-@media (orientation: portrait) and (pointer: coarse) {
-  .rotate-hint {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: var(--bg);
-    font-size: 40px;
-    font-weight: 800;
-  }
-  .rotate-icon { font-size: 140px; animation: rotate-phone 2s ease-in-out infinite; }
-}
 
 /* ---------------- Pages ---------------- */
 .page {
   height: 100%;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 24px 32px 48px;
+  /* 让开 iPhone 刘海与底部横条的安全区 */
+  padding: calc(24px + env(safe-area-inset-top)) calc(32px + env(safe-area-inset-right))
+    calc(48px + env(safe-area-inset-bottom)) calc(32px + env(safe-area-inset-left));
 }
 .page-title { text-align: center; font-size: 56px; margin: 24px 0 32px; }
 
@@ -384,10 +378,6 @@ th { color: #a99c86; font-weight: 600; }
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.08); }
 }
-@keyframes rotate-phone {
-  0%, 30% { transform: rotate(0deg); }
-  60%, 100% { transform: rotate(-90deg); }
-}
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -399,4 +389,41 @@ th { color: #a99c86; font-weight: 600; }
 @keyframes star-in {
   from { transform: scale(0) rotate(-60deg); opacity: 0; }
   to { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+/* ---------------- 手机竖屏微调 ---------------- */
+@media (max-width: 480px) {
+  .page {
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+      calc(28px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  .splash-icon { font-size: 96px; }
+  .splash-title { font-size: 44px; letter-spacing: 3px; }
+  .splash-sub { font-size: 20px; letter-spacing: 4px; margin-bottom: 24px; }
+  .splash-play { width: 136px; height: 136px; font-size: 60px; padding-left: 10px; }
+  .page-title { font-size: 36px; margin: 12px 0 20px; }
+  .home-top { margin-bottom: 16px; gap: 8px; }
+  .me { min-height: 64px; padding: 6px 14px 6px 8px; gap: 8px; }
+  .me-avatar { font-size: 40px; }
+  .me-name { font-size: 22px; }
+  .logo { font-size: 24px; }
+  .lock { width: 64px; height: 64px; font-size: 28px; }
+  .game-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
+  .game-card { height: 200px; border-radius: 24px; }
+  .game-icon { font-size: 64px; }
+  .game-title { font-size: 26px; }
+  .game-stars { font-size: 22px; }
+  .game-intro { font-size: 13px; }
+  .medal { font-size: 36px; top: 8px; right: 10px; }
+  .profile-card { width: 140px; height: 168px; }
+  .profile-avatar { font-size: 64px; }
+  .profile-name { font-size: 22px; }
+  .avatar-pick { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .avatar-opt { width: 100%; height: auto; aspect-ratio: 1 / 1; font-size: 34px; border-radius: 18px; }
+  .name-input { width: 100%; max-width: 420px; height: 64px; font-size: 26px; }
+  .form-actions { gap: 16px; }
+  .big-btn { font-size: 32px; padding: 0 20px; }
+  .parent-top h1 { font-size: 30px; }
+  .parent-top > span { width: 64px; }
+  .gate-q { font-size: 44px; }
+  .parent-body { font-size: 16px; }
 }

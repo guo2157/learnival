@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { unlockAudio } from '@learnival/game-sdk';
-import { RotateHint } from './components/RotateHint';
 import { Splash } from './components/Splash';
 import HomePage from './pages/HomePage';
 import ParentPage from './pages/ParentPage';
@@ -33,7 +32,6 @@ export default function App() {
           </Routes>
         </ProfileProvider>
       )}
-      <RotateHint />
     </>
   );
 }
